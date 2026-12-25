@@ -16,9 +16,10 @@
 | 6 | 2026-12-24 | longfellow-zk/longfellow-zk @ fde2947a | rust 940 + lib 373（读 v1/v2 verifier） | P11 | 上游 #145「open 但已修」→ 查重先核 HEAD |
 | 7 | 2026-12-25 | Muyideen-js/zk-ballot-stellar @ 450893cc | 69 blobs（读 22 文件） | P12 | — |
 | 8 | 2026-12-25 | ava-labs/EncryptedERC @ 112183dd（校准 #1，Hexens 2025-04 对分） | 5 .circom + circomlib（读 components 381 行） | P13 | 证伪：校准 0/3，未命中 ETRP-16/18 |
+| 10 | 2026-12-25 | zk-email-verify @ 1f28986e（校准 #3，yacademy 对分） | 8/11 文件全读 | P15 | 命中 2/6（Base64 非法字符、Modulo max_abs_value） |
 | 9 | 2026-12-25 | anon-aadhaar @ bbdfd9d（校准 #2，PSE 2024-03 对分；错锁 fix commit） | 7 .circom + zk-email 6.1.1 | P14 | 0/5（无效：审的是修复后代码） |
 
-产出计数：模式 0 → 14；可复跑 harness 3 套（本仓 cases/poc/；其余见各案卷记录）。
+产出计数：模式 0 → 15；可复跑 harness 3 套（本仓 cases/poc/；其余见各案卷记录）。
 
 ## 模式表（每条 = 可复跑测试，不是「注意一下」）
 
@@ -125,6 +126,12 @@
 - 测法：对每个从模板参数派生的 size/parity（`k\2`、`+1`、`log2Ceil(k)`）把 k 换成 16/17/18/32 编译对比输入长度是否覆盖满。
 - 证据：anon-aadhaar scope commit `c4ef0180` 的 `signature.circom:71`（`poseidonInputSize % 2 == 1`；修复改 `k % 2 == 1`，PSE 审计 2024-03 M1）；fix commit `bbdfd9d` 已改。
 - 类：Medium（k 改变后哈希输入不完整 ⇒ pubkeyHash 与合约存值错位或未绑定）。
+
+### P15 · lookup 表 / 选择器无「成员约束」→ 非法输入静默映射默认值
+- 长什么样：用一连串 range 比较 + 乘法把字符映射到 base64 值（`range_AZ + range_az + range_09 + equal_plus + equal_slash`），但从不约束这些分支恰好命中一个；非法输入所有 range 为 0 ⇒ 输出 0（= 'A'）。
+- 测法：对每个 lookup/selector 取一个明显非法的输入（base64：'#'=35、'='=61、0），看输出是否仍是合法值；等价检查 `range_AZ + range_az + range_09 + equal_plus + equal_slash === 1`。
+- 证据：zk-email-verify @ 1f28986e `circuits/helpers/base64.circom:12-65 Base64Lookup`（yacademy 审计 issue #1「Missing constraint for illegal characters」）；`Base64Decode` 的 in 未做字母表成员约束。
+- 类：Low/Medium（与 P10 同类不同层：P10 是位宽折叠，这条是枚举成员缺失）。
 
 ## 机械扫描的 MUT-GATE 自检
 - 正：semaphore.circom → 命中 R3-CALL（line 61）、R5（line 41）、R4（signal input scope / dummySquare）；zk-kit unpack-element → R2 + R6；poseidon-proof → R4 dummySquare。
