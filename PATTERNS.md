@@ -10,8 +10,13 @@
 |---|---|---|---|---|---|
 | 1 | 2026-12-24 | zk-kit.circom @ c322e17 | 11 个 .circom | P1 · P2 · P3 · P4 | — |
 | 2 | 2026-12-24 | semaphore-protocol/semaphore · semaphore.circom @ 1d0388e9 | 1 文件 + TS 关键段 | P5 · P6 | 复用 P4 → 一步命中 depth 越界 root=0 |
+| 3 | 2026-12-24 | iden3/circuits @ 4c47c4a9 | 71 .circom（读 16 文件） | P7 · P8 | 复用 P5 → 命中 O1（assert 上界 256 溢出 8 位比较器） |
+| 4 | 2026-12-24 | aptos-labs/keyless-zk-proofs @ c7759a34 | 54 .circom（读 keyless 558 行 + helpers） | P9 | — |
+| 5 | 2026-12-24 | bkomuves/hash-circuits @ 2a4bd4a2 | 52 .circom（读 40+ 文件 / 5253 行） | P10 | 无（新类：输入范围约束缺席；同仓 sha256_bytes 为正面样本） |
+| 6 | 2026-12-24 | longfellow-zk/longfellow-zk @ fde2947a | rust 940 + lib 373（读 v1/v2 verifier） | P11 | 上游 #145「open 但已修」→ 查重先核 HEAD |
+| 7 | 2026-12-25 | Muyideen-js/zk-ballot-stellar @ 450893cc | 69 blobs（读 22 文件） | P12 | — |
 
-产出计数：模式 0 → 6；可复跑 harness 2 套（cases/poc/）。
+产出计数：模式 0 → 12；可复跑 harness 3 套（本仓 cases/poc/；其余见各案卷记录）。
 
 ## 模式表（每条 = 可复跑测试，不是「注意一下」）
 
@@ -50,6 +55,46 @@
 - 长什么样：`assert(n > 1 && n <= 5)`、`assert(MAX_DEPTH < 128)`。
 - 测法：参数拿越界值直接编译，看是否报错；别把它当运行时输入校验。
 - 证据：UnpackElement assert(n>1&&n<=5) 是模板参数断言；输入信号另需约束。
+
+### P7 · assert 上界 vs 下游常数位宽（P5 的常数端）
+- 长什么样：`assert(maxValueArraySize <= 256)` 配 `LessThan(8)([x, maxValueArraySize + 1])`。
+- 测法：算 `(C+k)` 是否 `>= 2^b`（这里 C+1=257 > 255）；把参数设到 assert 允许的最大值，跑一个合法输入。
+- 证据：iden3 `arraySizeValidator.circom`：T(255) + `valueArraySize=0/operator=0` → witness OK out=1；T(256) + 同输入 → `Assert Failed (Num2Bits_2 line:38 / LessThan_3 line:96 / ArraySizeValidator_11 line:38)`；T(256) + `valueArraySize=1/operator=4` → OK out=1（/tmp/iden3poc/）。
+- 判读：合法 witness 被拒（unsatisfiable），不是伪造；生产中用 64 不受影响 → Info。
+- 类：模板守卫 off-by-k；修法是 `<= 254` 或 `LessThan(9)`。
+
+### P8 · ForceEqualIfEnabled 的 enabled 来源（线性约束会被优化掉）
+- 长什么样：`ForceEqualIfEnabled(enabled, [a,b])` 里 enabled 若是纯线性常数（或调用方直接传 1），约束可被优化删除 → 等于没检查。
+- 测法：grep 每个 `ForceEqualIfEnabled(` 的首参：必须来自 `SafeOne()` 或 `AddBinaryTag()`（或由它们推）；同时 grep `ForceBinary` / `ForceMaxbit` 是否被调用（伪造 tag）。
+- 证据：iden3 `safeOne.circom` 注释明说线性约束在优化阶段会被删；全仓 ForceEqualIfEnabled 首参均为 `one=SafeOne()` 或 `AddBinaryTag` 结果；`tags-managing.circom` 的 `ForceBinary*` 全仓 0 调用（✓ 无违规）。
+- 类：读取顺序上先看 enabled 来源，再看比较内容。
+
+### P9 · 并列字段检查矩阵（copy-paste drift）
+- 长什么样：同一模板里有 N 个同构字段（aud/uid/iss/iat/nonce/ev/extra），各有一串相同检查；其中某字段的检查被复制粘贴到别的字段上，漏掉一格。
+- 测法：把「每字段应有的检查」做成矩阵（AssertIsSubstring(payload) / AssertIsSubstring(string_bodies) / EnforceNotNested / start_char / name 检查），用 grep 逐格填；空格或重复行就是候选，再对照参数名确认。
+- 证据：keyless.circom `EnforceNotNested` grep 7 行 → 行 411 写的是 `iss_index`（与 378 重复），iat 没有 EnforceNotNested；iat 也缺 `string_bodies` 断言（只有 iat_start_char===0）。案件 #4 O1，Low/Info。
+- 判读：签名载荷里若有可被选中的嵌套字段才可利用；未跑整条 witness PoC（RSA+SHA 大电路）。
+
+
+### P10 · 字节/位输入数组缺范围约束（≥2^w 折叠）
+- 长什么样：模板把 `inp_bytes[n]` / `inp_bits[n]` 直接加权组装成字（`acc += inp_bytes[u]*(256**q)`）或把位数组直接喂进 XOR/add，却没有 `ToBits(8)` / `Num2Bits` 约束。
+- 测法：给某一个输入加 `2^w`（blake2s/sha256 字宽 32，blake2b 64），或把某位 0 改 2，跑 witness 看 ① wtns check 通过 ② 输出与标准向量相同；再对照 hashlib。
+- 证据：hash-circuits 案卷 #5（/tmp/hashpoc/blake2poc/）：Blake2s_bytes(1) [0] vs [2^32] 同 digest e34d74db…64bea；Blake2b_bytes(1) [0] vs [2^64] 同 digest 03170a2e…1314；Sha256_hash_bits(8) [0]*8 vs [2,0,…] 同 digest 6e340b9c…（三组 wtns check 均 OK）。
+- 机制：下游 `Bits33/34/35/66` 只验 `inp === sum + 高位*2^w` 且 `out_word = 低 w 位`，消息字加 2^w 被布尔高位吸收，后续约束完全一致。
+- 判读：纯 preimage 场景 = 输入 malleability（同 digest 两份有效 witness）；若同一输入数组还进了别的公开信号/约束 ⇒ 可升级。同仓 `Sha256_hash_bytes` / `SHA3_*_bytes` 走 ToBits(8) 是正面样本。
+- 一步 grep：`grep -nE "inp_bytes|inp_bits" *.circom` → 对每个直接加权/直接运算的输入确认有无 ToBits/Num2Bits。
+
+### P11 · open issue ≠ 未修（查重时先核 HEAD 源码行）
+- 长什么样：上游 open issue 指向某文件某行；但仓库可能已改名/重构/修掉，issue 只是没人关。
+- 测法：`gh api repos/<repo>/issues?state=open` 取标题+正文 → 按正文给出的旧路径/旧行 `gh api contents/<path>` 拉 HEAD 并 grep 原判断式（或 `git log -- <旧路径>`）。
+- 证据：longfellow-zk #145（open，2026-04-09，称 `lib/proto/circuit.h:215/220` 的 `g > max_g` / `hl > nw` 是 off-by-one）——HEAD 无该文件，现为 `lib/proto/circuit_reader.h:198 if (g >= max_g)`、`:203 if (hl >= nw || hr >= nw)`；#224/#215 的修复提案 #225 也已 open。→ 不能当「当前可交的 bug」。
+- 判读：open 状态只说明没人关；不核 HEAD 就上报会撞「已修」。
+
+### P12 · README/模板残留与实现不一致（claim-vs-code）
+- 长什么样：README 的「guardrails / 权限 / 存储键 / 测试数」仍是 zk-starter 模板措辞，和合约代码、威胁模型互相矛盾。
+- 测法：把 README 每个断言（谁能调哪个函数 / key 是什么 / 测试多少条）与 lib.rs 函数签名与存储 enum、package.json scripts、#[test] 计数逐项对照；grep 模板术语（reporter / ConflictingReading / owner）。
+- 证据：zk-ballot-stellar @ 450893cc：README:217「Only reporter can cast」vs cast_vote（lib.rs:281）无 require_auth（README:207 自写 anyone, no auth；全仓 grep reporter 仅此一处）；README:214「(poll_id, nullifier) pair」vs DataKey::Nullifier(U256) 单键（lib.rs:75,:299；功能等价因 nullifier 含 pollId）；README:370「61 total」vs package.json test=5+6+25=36（+demo 13=49）。
+- 判读：文档级 Low/Info，不影响 soundness；但会误导集成方（以为只有白名单 relayer 能提交）。出现「模板残留」字样时，整段 guardrails 逐条重核。
 
 ## 读完判据（growth gate，替代「找到几条」）
 一份案卷必须同时满足，才算「越读越强」：
