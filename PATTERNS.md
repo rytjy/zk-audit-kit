@@ -15,8 +15,10 @@
 | 5 | 2026-12-24 | bkomuves/hash-circuits @ 2a4bd4a2 | 52 .circom（读 40+ 文件 / 5253 行） | P10 | 无（新类：输入范围约束缺席；同仓 sha256_bytes 为正面样本） |
 | 6 | 2026-12-24 | longfellow-zk/longfellow-zk @ fde2947a | rust 940 + lib 373（读 v1/v2 verifier） | P11 | 上游 #145「open 但已修」→ 查重先核 HEAD |
 | 7 | 2026-12-25 | Muyideen-js/zk-ballot-stellar @ 450893cc | 69 blobs（读 22 文件） | P12 | — |
+| 8 | 2026-12-25 | ava-labs/EncryptedERC @ 112183dd（校准 #1，Hexens 2025-04 对分） | 5 .circom + circomlib（读 components 381 行） | P13 | 证伪：校准 0/3，未命中 ETRP-16/18 |
+| 9 | 2026-12-25 | anon-aadhaar @ bbdfd9d（校准 #2，PSE 2024-03 对分；错锁 fix commit） | 7 .circom + zk-email 6.1.1 | P14 | 0/5（无效：审的是修复后代码） |
 
-产出计数：模式 0 → 12；可复跑 harness 3 套（本仓 cases/poc/；其余见各案卷记录）。
+产出计数：模式 0 → 14；可复跑 harness 3 套（本仓 cases/poc/；其余见各案卷记录）。
 
 ## 模式表（每条 = 可复跑测试，不是「注意一下」）
 
@@ -110,6 +112,19 @@
 3. 每个候选按对应 P# 的 1 步测法跑 witness（circom2 wasm + snarkjs wtns check）；拒绝也要记「模板:行」。
 4. 查 README/注释里的「caller must enforce」—— 这些就是 P3/P4 的入口。
 5. 写案卷；把新发现回填这里。
+
+### P13 · 库模板不校验点 → 调用方必须在每个入口 BabyCheck
+- 长什么样：circomlib 的 `BabyAdd` / `BabyDbl` / `BabyPbk` 不调用 `BabyCheck`，直接吃任意 (x,y) 跑曲线公式；只有 caller 主动调 `BabyCheck` 才挡得住 off-curve 点。
+- 测法：对每个把点喂进 `BabyAdd`/`BabyPbk`/`EscalarMul*` 的 signal 入口 grep 是否有 `BabyCheck`（或 `CheckPublicKey`）；构造 x/y 不满足曲线方程的 witness，看是否被拒。
+- 证据：ava-labs/EncryptedERC `112183dd` 的 `circom/components.circom`（ElGamalEncrypt pk/msg、ElGamalDecrypt c1/c2、CheckPCT publicKey/authKey、CheckReceiverValue C1/C2、CheckValue C1/C2 都调了 `BabyCheck()`）；Hexens 2025-04 报告 **ETRP-16 Medium**（「Missing Curve Validation in BabyJubjub Circom Implementation」，路径 `circom/components.circom`, `circom/circomlib/babyjub.circom`）——修法即「在点运算模板开头加 BabyCheck()」。
+- 判读：库自身的 input assumption 不写在代码里；审计时把「每个点入口是否 BabyCheck」做成表。
+
+### P14 · 派生尺寸的奇偶/取整条件 vs 模板参数
+- 长什么样：为凑 Poseidon 输入上限把两个 chunk 合成一个：`poseidonInputSize = k\2 (+1 if k%2)`，再写 `if (i == poseidonInputSize-1 && poseidonInputSize % 2 == 1)` 去处理尾块。
+- 坑：判断用的是**派生后尺寸**的奇偶，不是**原参数 k** 的奇偶；k=17 时碰巧都奇（poseidonInputSize=9 奇），k 为偶时两者不等，尾块走错分支 → 少合并/漏输入。
+- 测法：对每个从模板参数派生的 size/parity（`k\2`、`+1`、`log2Ceil(k)`）把 k 换成 16/17/18/32 编译对比输入长度是否覆盖满。
+- 证据：anon-aadhaar scope commit `c4ef0180` 的 `signature.circom:71`（`poseidonInputSize % 2 == 1`；修复改 `k % 2 == 1`，PSE 审计 2024-03 M1）；fix commit `bbdfd9d` 已改。
+- 类：Medium（k 改变后哈希输入不完整 ⇒ pubkeyHash 与合约存值错位或未绑定）。
 
 ## 机械扫描的 MUT-GATE 自检
 - 正：semaphore.circom → 命中 R3-CALL（line 61）、R5（line 41）、R4（signal input scope / dummySquare）；zk-kit unpack-element → R2 + R6；poseidon-proof → R4 dummySquare。

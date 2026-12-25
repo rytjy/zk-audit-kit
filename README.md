@@ -9,7 +9,7 @@ It does **not** find bugs for you. It turns a pile of `.circom` files into a sho
 | File | What it is |
 |---|---|
 | `zk_gate_scan.py` | Lexical first pass (Python 3 stdlib only). Prints one candidate per risky idiom (R1–R8) with the question to answer. |
-| `PATTERNS.md` | Twelve patterns (P1–P12) distilled from seven case dossiers, each with a one-step test and the measured evidence. |
+| `PATTERNS.md` | Fourteen patterns (P1–P14) distilled from nine case dossiers, each with a one-step test and the measured evidence. |
 | `cases/zk-kit.circom.md` | Case dossier: 11 circuits @ `c322e17`, 0 high/medium, 3 Low/Info observations with witness PoCs. |
 | `cases/semaphore.md` | Case dossier: `semaphore.circom` @ `1d0388e9`, 0 high/medium, 1 Low/Info depth-bound observation with witness PoC. |
 | `cases/poc/` | Harness circuits + witness inputs for the observations in the dossiers. |
@@ -27,7 +27,7 @@ Rules: R1 `IsZero`, R2 `Num2Bits`/slice, R3 template parameters, R4 `scope`/`dum
 
 ## Cases and PoCs
 
-The case dossiers record what was actually run. The two dossiers included here used circom2 0.2.23 (compiler 2.2.3, wasm) + snarkjs, with circomlib 2.0.5 as the pinned dependency, and record 0 high/medium findings **within their stated scope**. Patterns P7–P12 come from later dossiers (iden3/circuits, keyless-zk-proofs, hash-circuits, longfellow-zk, zk-ballot-stellar); each entry records its own measured evidence and upstream pin. The Low/Info items were not filed upstream as of 2026-12-24 (P12 dossier 2026-12-25).
+The case dossiers record what was actually run. The two dossiers included here used circom2 0.2.23 (compiler 2.2.3, wasm) + snarkjs, with circomlib 2.0.5 as the pinned dependency, and record 0 high/medium findings **within their stated scope**. Patterns P7–P14 come from later dossiers (iden3/circuits, keyless-zk-proofs, hash-circuits, longfellow-zk, zk-ballot-stellar); each entry records its own measured evidence and upstream pin. The Low/Info items were not filed upstream as of 2026-12-24 (P12 dossier 2026-12-25). P13/P14 come from blind calibration against published audit reports (Hexens 2025-04; PSE 2024-03).
 
 Witness PoCs are reproducible from `cases/poc/`; they need `circom`/`circom2`, `snarkjs`, and the upstream repo at its pinned commit, plus circomlib 2.0.5. See `cases/poc/README.md`.
 
